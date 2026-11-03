@@ -24,6 +24,7 @@ from . import macro as M
 from . import perf
 from . import profiles as PR
 from . import protocol as P
+from . import script as SC
 from .device import AttackSharkX3, DeviceNotFound
 from .hostrun import BINDABLE, ENGINE, TRIGGER_NAMES
 
@@ -173,6 +174,10 @@ def _snapshot(dev_state):
             "device": _device_info(), "catalog": _catalog(),
             "battery": _battery(), "macros": macros,
             "engine": ENGINE.status(),
+            "scripts": {"list": dev_state.get("scripts") or [],
+                        "base": dev_state.get("script_id"),
+                        "on": bool(dev_state.get("scripts_on")),
+                        "host": SC.HOST.status(), "api": SC.API},
             "profiles": {"list": dev_state.get("profiles") or [],
                          "on": dev_state.get("profiles_on", True),
                          "active": PR.WATCHER.active_id,
@@ -298,7 +303,7 @@ def _sync_engine(mouse):
         # Unbinding the last macro has to take the hook down again, and
         # start() will not do it from the inside: it sees a live thread and
         # returns. Drop it first, then let start() decide what is still needed.
-        if ENGINE.active and not ENGINE.bindings and ENGINE.driver is None:
+        if ENGINE.active and not ENGINE.bindings:
             ENGINE.stop()
         ENGINE.start()
     else:
@@ -366,24 +371,7 @@ def _find_macro(mouse, mid):
 
 
 def _preview(mac, stop):
-    """Play one macro on the best backend available, then clean up.
-
-    If the engine is running it already owns a driver handle; otherwise open a
-    temporary one so a preview looks the same as the real thing. The handle has
-    to outlive the playback, because closing it stops whatever is in flight.
-    """
-    own = None
-    drv = ENGINE.driver
-    if drv is None and hostrun.kdriver is not None:
-        try:
-            own = drv = hostrun.kdriver.Driver()
-        except hostrun.kdriver.DriverError:
-            drv = None
-    try:
-        hostrun.play(mac, stop, drv, ENGINE.registry)
-    finally:
-        if own is not None:
-            own.close()
+    hostrun.play(mac, stop, ENGINE.registry)
 
 
 def macro_test(payload):
@@ -393,9 +381,7 @@ def macro_test(payload):
     mac["repeat"], mac["count"] = "once", 1
     stop = threading.Event()
     threading.Thread(target=_preview, args=(mac, stop), daemon=True).start()
-    return {"ok": True, "played": mac["name"],
-            "backend": "kernel" if (ENGINE.driver or hostrun.kdriver
-                                    and hostrun.kdriver.available()) else "sendinput"}
+    return {"ok": True, "played": mac["name"], "backend": "sendinput"}
 
 
 def macro_flash(payload):
@@ -427,12 +413,162 @@ def _profile_switch(prof):
     """Foreground moved to (or away from) a profiled program."""
     _log_patch((prof or {}).get("set") or {},
                f"profile={prof['name']!r}" if prof else "profile=none (base)")
+    mouse = AttackSharkX3()
+    # the script follows the profile even with the mouse unplugged: it is
+    # host software, and a game's script must not keep running in the browser
+    _sync_scripts(mouse, prof)
     if not AttackSharkX3.discover():
         return
-    mouse = AttackSharkX3()
     with _lock:
         _push_state(PR.effective(mouse.state, prof))
     _sync_engine(mouse)
+
+
+# ------------------------------------------------------------- scripts ---
+def _script_record(state):
+    """The script that should be running for this effective state, if any."""
+    sid = state.get("script_id")
+    if not state.get("scripts_on") or not sid:
+        return None
+    for raw in state.get("scripts") or []:
+        if raw.get("id") == sid:
+            try:
+                return SC.validate(raw)
+            except SC.ScriptError:
+                return None
+    return None
+
+
+def _sync_scripts(mouse, prof=False):
+    """Run the script the profile in front calls for (G HUB: one per profile)."""
+    if prof is False:
+        prof = PR.WATCHER.active_profile(mouse.state)
+    state = PR.effective(mouse.state, prof) if prof else mouse.state
+    owner = prof["name"] if prof and prof.get("script") is not None else None
+    SC.HOST.activate(_script_record(state), owner)
+
+
+def _script_dpi(values, index):
+    """SetMouseDPITable / SetMouseDPITableIndex: real DPI on the mouse, held
+    only in memory. The saved configuration never sees it."""
+    over = SC.HOST.dpi_state
+    st = json.loads(json.dumps(PR.effective(AttackSharkX3().state)))
+    if values is not None:
+        vals = [min(P.DPI_MAX, max(P.DPI_MIN, int(round(v / P.DPI_STEP)) * P.DPI_STEP))
+                for v in values][:P.DPI_SLOTS]
+        if not vals:
+            raise ValueError("the DPI table is empty")
+        over["dpi"] = vals
+        over.setdefault("active_stage", 0)
+    st.update(over)
+    if index is not None:                      # 1-based, as in G HUB
+        if not 1 <= index <= len(st["dpi"]):
+            raise ValueError(f"index {index} is outside the DPI table "
+                             f"(1-{len(st['dpi'])})")
+        over["active_stage"] = st["active_stage"] = index - 1
+    st["active_stage"] = min(st["active_stage"], len(st["dpi"]) - 1)
+    st["enabled_mask"] = (1 << len(st["dpi"])) - 1
+    st["colors"] = [tuple(c) for c in st.get("colors", [])]
+    live = _device_for(st)
+    built = live.packets()
+    with _lock:
+        with live:
+            live._send(built["commit"], "commit")
+            live._send(built["sensor"], "sensor (script)")
+
+
+def _script_restore():
+    if AttackSharkX3.discover():
+        with _lock:
+            _push_state(PR.effective(AttackSharkX3().state))
+
+
+def _script_macro(name):
+    for raw in PR.effective(AttackSharkX3().state).get("macros", []):
+        if raw.get("name") == name:
+            try:
+                return M.validate(raw)
+            except M.MacroError:
+                return None
+    return None
+
+
+SC.HOST.dpi_callback = _script_dpi
+SC.HOST.restore_callback = _script_restore
+SC.HOST.macro_lookup = _script_macro
+
+
+def script_save(payload):
+    rec = SC.validate(payload.get("script") or {})
+    mouse = AttackSharkX3()
+    lst = [x for x in mouse.state.get("scripts") or [] if x.get("id") != rec["id"]]
+    lst.append(rec)
+    mouse.state["scripts"] = lst
+    err = SC.check_syntax(rec["source"]) if payload.get("run") else None
+    if payload.get("run") and not err:         # G HUB's "Save and run"
+        if not mouse.state.get("script_id"):
+            mouse.state["script_id"] = rec["id"]
+        mouse.state["scripts_on"] = True
+    mouse.save()
+    if err:                                    # saved, but not run
+        SC.HOST.log_line(f"[not run - {err}]\n", "error")
+        raise SC.ScriptError(err)
+    if payload.get("run"):
+        SC.HOST.deactivate()                   # same source still restarts
+    _sync_scripts(mouse)
+    out = _snapshot(mouse.state)
+    out["saved"] = rec["id"]
+    return out
+
+
+def script_delete(payload):
+    sid = payload.get("id")
+    mouse = AttackSharkX3()
+    mouse.state["scripts"] = [x for x in mouse.state.get("scripts") or []
+                              if x.get("id") != sid]
+    if mouse.state.get("script_id") == sid:
+        mouse.state["script_id"] = None
+    profs = []
+    for prof in mouse.state.get("profiles") or []:
+        if prof.get("script") == sid:
+            prof = dict(prof, script=None)
+        profs.append(prof)
+    mouse.state["profiles"] = profs
+    mouse.save()
+    _sync_scripts(mouse)
+    return _snapshot(mouse.state)
+
+
+def script_assign(payload):
+    """Which script the base configuration runs (empty = none)."""
+    mouse = AttackSharkX3()
+    sid = payload.get("id") or None
+    if sid and not any(x.get("id") == sid for x in mouse.state.get("scripts") or []):
+        raise ValueError("no such script")
+    mouse.state["script_id"] = sid
+    mouse.save()
+    _sync_scripts(mouse)
+    return _snapshot(mouse.state)
+
+
+def script_toggle(payload):
+    mouse = AttackSharkX3()
+    mouse.state["scripts_on"] = bool(payload.get("on"))
+    mouse.save()
+    _sync_scripts(mouse)
+    return _snapshot(mouse.state)
+
+
+def script_stop():
+    SC.HOST.stop("stopped from the editor")
+    return _snapshot(AttackSharkX3().state)
+
+
+def script_run():
+    mouse = AttackSharkX3()
+    SC.HOST.deactivate()
+    _sync_scripts(mouse)
+    return _snapshot(mouse.state)
 
 
 def profile_save(payload):
@@ -491,11 +627,13 @@ def restore(payload):
         raise ValueError("that file is not a settings export or backup")
     macros = [M.validate(m) for m in incoming.get("macros") or []]
     profs = [PR.validate(p, tuple(P.POLLING_RATES)) for p in incoming.get("profiles") or []]
+    scripts = [SC.validate(x) for x in incoming.get("scripts") or []]
 
     mouse = AttackSharkX3()
     keep = {k: v for k, v in incoming.items() if k in mouse.state or k in (
-        "macros", "profiles", "profiles_on", "macro_bindings", "engine_on")}
-    keep["macros"], keep["profiles"] = macros, profs
+        "macros", "profiles", "profiles_on", "macro_bindings", "engine_on",
+        "scripts", "script_id", "scripts_on")}
+    keep["macros"], keep["profiles"], keep["scripts"] = macros, profs, scripts
     mouse.state.update(keep)
     mouse.state["colors"] = [tuple(c) for c in mouse.state.get("colors", [])]
     _device_for(PR.effective(mouse.state)).packets()        # validates the rest
@@ -506,6 +644,7 @@ def restore(payload):
         with _lock:
             _push_state(PR.effective(mouse.state))
     _sync_engine(mouse)
+    _sync_scripts(mouse)
     PR.WATCHER.recheck()
     return _snapshot(mouse.state)
 
@@ -671,6 +810,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file("index.html")
         if path == "/api/state":
             return self._send_json(_snapshot(AttackSharkX3().state))
+        if path == "/api/script/log":
+            since = 0
+            for part in (self.path.split("?", 1) + [""])[1].split("&"):
+                if part.startswith("since=") and part[6:].isdigit():
+                    since = int(part[6:])
+            return self._send_json({"lines": SC.HOST.log_since(since),
+                                    "host": SC.HOST.status()})
         if path == "/api/backup":
             return self._send_json(backup())
         if path == "/api/programs":
@@ -715,6 +861,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(macro_test(payload))
             if self.path == "/api/macro/flash":
                 return self._send_json(macro_flash(payload))
+            if self.path == "/api/script/save":
+                return self._send_json(script_save(payload))
+            if self.path == "/api/script/delete":
+                return self._send_json(script_delete(payload))
+            if self.path == "/api/script/assign":
+                return self._send_json(script_assign(payload))
+            if self.path == "/api/script/toggle":
+                return self._send_json(script_toggle(payload))
+            if self.path == "/api/script/stop":
+                return self._send_json(script_stop())
+            if self.path == "/api/script/run":
+                return self._send_json(script_run())
+            if self.path == "/api/script/check":
+                return self._send_json({"error": SC.check_syntax(
+                    str(payload.get("source") or ""))})
             if self.path == "/api/restore":
                 return self._send_json(restore(payload))
             if self.path == "/api/profile/save":
@@ -771,6 +932,10 @@ def serve(port=DEFAULT_PORT, open_browser=True):
         _sync_engine(AttackSharkX3())        # restore bindings from last run
     except Exception:
         pass
+    try:
+        _sync_scripts(AttackSharkX3())
+    except Exception as exc:
+        print(f"could not start the Lua script: {exc}")
     try:
         if resync_device():
             print("configuration pushed - the mouse now matches the interface")

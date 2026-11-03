@@ -82,6 +82,7 @@ function render(snap) {
 
   if (window.renderMacros) window.renderMacros(snap);
   if (window.renderProfiles) window.renderProfiles(snap);
+  if (window.renderScripts) window.renderScripts(snap);
   if (window.renderTools) window.renderTools(snap);
   // a #macro deep link can only be honoured once there is a snapshot to edit
   if (!openedFromHash && location.hash.startsWith('#edit') && window.openMacroFromHash) {
@@ -263,7 +264,7 @@ function slider(id, value, fmt) {
 }
 
 /* ------------------------------------------------------------------ pages */
-const PAGES = ['dashboard', 'macros', 'profiles', 'tools', 'themes'];
+const PAGES = ['dashboard', 'macros', 'profiles', 'scripts', 'tools', 'themes'];
 
 function showPage(name) {
   if (!PAGES.includes(name)) name = PAGES[0];

@@ -90,6 +90,11 @@ def main():
         "--add-data", f"{web}{sep}attackshark{os.sep}web",
         # the Tools page's USB fix runs this script elevated
         "--add-data", f"{os.path.join(ROOT, 'tools', 'fix_usb_lag.ps1')}{sep}tools",
+        # the Lua scripting VM: only the 5.4 build, which is what scripts get
+        "--hidden-import", "lupa.lua54",
+        "--exclude-module", "lupa.lua51", "--exclude-module", "lupa.lua52",
+        "--exclude-module", "lupa.lua53", "--exclude-module", "lupa.lua55",
+        "--exclude-module", "lupa.luajit20", "--exclude-module", "lupa.luajit21",
         # ctypes-only project: nothing heavy to pull in
         "--exclude-module", "tkinter",
         "--exclude-module", "PIL",

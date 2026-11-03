@@ -16,7 +16,8 @@ GetMessage until Windows says the foreground moved.
         "set": {"dpi_value": 800, "polling_hz": 1000, "lod_mm": 1,
                 "motion_sync": false, "ripple": false, "angle_snap": false,
                 "engine_on": true},            # any subset
-        "bindings": null | {"4": {"id": macro_id, "passthrough": false}}
+        "bindings": null | {"4": {"id": macro_id, "passthrough": false}},
+        "script": null | "" | script_id     # null = the base's, "" = none
     }]
     state["profiles_on"] = true
 """
@@ -72,6 +73,8 @@ def validate(raw, polling_rates=(125, 250, 500, 1000)):
         out["bindings"] = {str(int(k)): {"id": str(v.get("id")),
                                          "passthrough": bool(v.get("passthrough"))}
                            for k, v in b.items() if isinstance(v, dict) and v.get("id")}
+    sc = raw.get("script")
+    out["script"] = None if sc is None else str(sc)
     return out
 
 
@@ -103,6 +106,8 @@ def effective(state, profile=None):
             st[k] = v
     if profile.get("bindings") is not None:
         st["macro_bindings"] = profile["bindings"]
+    if profile.get("script") is not None:
+        st["script_id"] = profile["script"] or None
     return st
 
 

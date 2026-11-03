@@ -10,13 +10,11 @@
     python -m attackshark apply
     python -m attackshark packets
     python -m attackshark gui
-    python -m attackshark driver
 """
 from __future__ import annotations
 
 import argparse
 import sys
-import time
 
 from . import protocol as P
 from .device import AttackSharkX3, DeviceNotFound
@@ -38,6 +36,35 @@ def _rgb(s):
     if len(s) != 6:
         raise argparse.ArgumentTypeError("colour must be RRGGBB hex")
     return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def format_battery(st):
+    """One-line human summary of a parse_status() battery dict (or None)."""
+    if st is None:
+        return ("no reading - the mouse is asleep or idle. Move it or click "
+                "once, then try again.")
+    if st.get("kind") != "battery":
+        return f"unexpected status report {st.get('raw', st)}"
+    if not st.get("plausible"):
+        return f"no valid reading yet (saw {st['raw']}); try again"
+    if st.get("charging"):
+        return f"charging on USB cable ({st['volts']:.2f} V on the bus)"
+    pct, step = st["percent"], st.get("percent_step") or 0
+    note = "~estimated from cell voltage, not read from the mouse"
+    coarse = f"; moves in ~{step}% steps (voltage resolution)" if step >= 8 else ""
+    agreed = f"  [{st.get('agreed', '?')}/{st.get('samples', '?')} samples agree]" \
+        if "samples" in st else ""
+    return f"{pct}% (~{st['volts']:.2f} V) {note}{coarse}{agreed}"
+
+
+def cmd_battery(dev, args):
+    st = AttackSharkX3().read_status(timeout=args.timeout)
+    print("battery: " + format_battery(st))
+    if args.raw and st:
+        print("  raw    " + str({k: st[k] for k in (
+            "raw", "level_raw", "volts", "percent", "charging",
+            "on_battery", "cable_present", "flags", "extra") if k in st}))
+    return 0 if st else 1
 
 
 def cmd_info(dev, args):
@@ -67,6 +94,8 @@ def cmd_info(dev, args):
     print(f"  key response    {st.get('key_response_ms', 4)} ms")
     buttons = P.parse_buttons(P.build_buttons(st["buttons"]))["buttons"]
     print("  buttons         " + ", ".join(f"{k}={v}" for k, v in buttons.items()))
+    bat = AttackSharkX3().read_status(timeout=6.0)
+    print(f"  battery         {format_battery(bat)}")
     return 0
 
 
@@ -143,49 +172,6 @@ def cmd_packets(dev, args):
     return 0
 
 
-def cmd_driver(_mouse, args):
-    """Report on the filter driver, and optionally move through it."""
-    from . import kdriver, motion
-
-    try:
-        drv = kdriver.Driver()
-    except kdriver.DriverError as e:
-        print(f"filter driver: unavailable\n  {e}")
-        print("\n  build:   python tools/build_driver.py")
-        print("  install: tools\\install_driver.ps1      (needs Secure Boot off)")
-        print("  without it, host macros fall back to SendInput, which Windows")
-        print("  marks as injected. See docs/DRIVER.md.")
-        return 1
-
-    with drv:
-        st = drv.status()
-        print("filter driver: loaded")
-        print(f"  interface       {st['version']}")
-        print(f"  attached        {'yes' if st['attached'] else 'no'}")
-        print(f"  mouse stack     {'connected' if st['connected'] else 'not connected'}")
-        print(f"  queue           {st['queued']}/{st['capacity']}"
-              f"   {'playing' if st['playing'] else 'idle'}")
-        print(f"  emitted         {st['steps_emitted']} steps"
-              + (f", {st['dropped']} dropped" if st["dropped"] else ""))
-        print(f"  physical seen   {st['physical_reports']} reports")
-        if st["suppress_buttons"]:
-            print("  suppressing     "
-                  + ", ".join(kdriver.describe_buttons(st["suppress_buttons"])))
-
-        if args.move:
-            dx, dy = args.move
-            if not st["connected"]:
-                print("\nnot attached to the mouse stack - nothing to move")
-                return 1
-            steps = motion.plan(dx, dy, profile="human")
-            ms = round(sum(s[0] for s in steps) * 1000)
-            print(f"\nmoving {dx:+d},{dy:+d} as {len(steps)} reports over {ms} ms")
-            drv.move(steps)
-            time.sleep(ms / 1000.0 + 0.25)
-            print("done - verify with: python tools/verify_injection.py")
-    return 0
-
-
 def build_parser():
     ap = argparse.ArgumentParser(prog="attackshark",
                                  description="Open driver for the Attack Shark X3")
@@ -194,6 +180,12 @@ def build_parser():
 
     sub.add_parser("info", help="show device and current settings").set_defaults(
         fn=cmd_info, needs_device=False)
+
+    p = sub.add_parser("battery", help="read the battery level from the mouse")
+    p.add_argument("--timeout", type=float, default=6.0,
+                   help="seconds to wait for a report (default 6)")
+    p.add_argument("--raw", action="store_true", help="also print decoded fields")
+    p.set_defaults(fn=cmd_battery, needs_device=False)
 
     p = sub.add_parser("polling", help="set polling rate")
     p.add_argument("rate", type=int, choices=sorted(P.POLLING_RATES))
@@ -246,10 +238,6 @@ def build_parser():
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(fn=cmd_gui, needs_device=False)
 
-    p = sub.add_parser("driver", help="filter driver status (real mouse movement)")
-    p.add_argument("--move", nargs=2, type=int, metavar=("DX", "DY"),
-                   help="emit a movement through the driver, as a test")
-    p.set_defaults(fn=cmd_driver, needs_device=False)
     return ap
 
 

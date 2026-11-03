@@ -17,7 +17,9 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: System :: Hardware :: Hardware Drivers",
 ]
-dependencies = []          # HID transport is ctypes over hid.dll / setupapi.dll
+# HID transport is ctypes over hid.dll / setupapi.dll. lupa is the Lua 5.4 VM
+# for the Scripts page; without it everything else still runs.
+dependencies = ["lupa>=2.0"]
 
 [project.optional-dependencies]
 # Only needed to capture new traffic, never to drive the mouse.

@@ -66,22 +66,6 @@ Run it before changing that rule; it will tell you which case you changed.
   permissions and nothing else. Anything that can write it can change what gets
   pushed to the mouse the next time the app starts.
 
-## The kernel driver
-
-`driver/asxfilter/` is a KMDF filter for the mouse stack. It **has never been
-loaded** — Secure Boot blocked test signing on the machine it was written on,
-so every statement about its runtime behaviour is a design claim rather than an
-observation. `docs/KNOWN_ISSUES.md` §2 says exactly what is unverified.
-
-Installing it means turning off Secure Boot and enabling test signing, which
-has consequences beyond this project — a desktop watermark, and some kernel
-anti-cheat products refuse to run at all in that mode. A filter on the mouse
-stack is also a far louder signal than the injected flag it removes.
-
-If you install it anyway, read `docs/DRIVER.md` §10 **first**. A mouse filter
-that misbehaves can leave you without a working mouse, and the recovery is much
-easier to read before that happens than after.
-
 ## Supported versions
 
 The latest release. This is a single-maintainer project; there are no

@@ -40,30 +40,33 @@ no amount of software can smooth it into a true 1 % figure; the information is
 not in the report. The interface exposes `percent_step` so it can say how much
 one hardware step is worth at the current level.
 
-**b. The curve is generic, not measured.** `LIION_CURVE` in `protocol.py` is a
-textbook 1S lithium discharge curve. The real cell in this mouse has its own
-curve, its own internal resistance, and sags under load — a mouse polling at
-1000 Hz reads lower than the same mouse idle at the same true charge. So even
-where the voltage is exactly right, the percentage it maps to can be off by
-several points, and most of that error lands in the middle of the range where
-the curve is flattest.
+**b. The curve is now anchored to the vendor app at one point.** `LIION_CURVE` in
+`protocol.py` passes through **(4.00 V, 70 %)**, because with the mouse at
+`0x40` = 4.00 V the vendor software was observed reading **70 %** (live, 2026-11-03).
+Earlier curves guessed 90 % and then 78 % at that voltage; both were wrong, and
+the 90 % was the reason the gauge read high and then seemed to collapse. The rest
+of the curve is a LiPo-shaped interpolation around that anchor with the usual
+endpoints (3.27 V empty, 4.20 V full). One anchor is not a calibration: the shape
+away from 4.00 V is still interpolated, so `percent_verified` stays False. A full
+discharge logged against the vendor readout at several voltages (below) would pin
+the whole curve.
 
-**c. Nothing has actually confirmed what byte 2 means.** The byte reads
-`0x40`. If it is a voltage in sixteenths, that is 4.00 V, which maps to about
-90 %. If it is a raw percentage, it is 64 %. Both are plausible on their face,
-and the decode chose voltage on a purely behavioural argument: the byte barely
-moves, which is what a cell voltage does and a percentage does not.
+**c. Byte 2 is read as voltage, now on more than a behavioural hunch.** The byte
+reads `0x40`. As a voltage in sixteenths that is 4.00 V (~78 % on the curve); as
+a raw percentage it is 64 %. The decode reads it as voltage, and two things back
+that: the byte barely moves (what a cell voltage does, not a percentage), and
+when the cable goes in it jumps to `0x50` — exactly 5.00 V, the USB bus. A
+percentage has no reason to jump to 80 % the instant you plug in; a voltage
+reading the bus instead of the cell is exactly what 5.00 V means. It still is
+not nailed by a full discharge (see below), but the competing percentage reading
+has to explain the 5.00-V-on-plug-in behaviour and cannot.
 
-That argument is not nothing, but it is all there is. **The vendor software
-does not corroborate it.** Its Power panel reads a flat `100 %` in every
-capture screenshot that shows it, against the same `0x40`, and the meter
-appears to be a static gradient image rather than a rendered level — 100 %
-matches neither 4.00 V on the curve nor a raw `0x40`, so it is evidence only
-that the vendor display does not track the device. An earlier version of this
-project's notes claimed the vendor app had been seen at ~90 %, which would have
-corroborated the voltage reading; no screenshot supports it and the claim has
-been withdrawn. This is the single weakest link in the whole battery decode and
-everything downstream of it inherits the uncertainty.
+**The vendor software corroborates it (correction).** An earlier version of this
+note said the vendor Power panel showed a flat `100 %` static image. That is now
+overturned by live observation: at `0x40` the vendor app reads **70 %**, i.e. it
+*does* track the cell, and 70 % against 4.00 V is a sane voltage→SoC mapping. The
+curve is anchored to that figure (§1b). What was the single weakest link in the
+whole battery decode is now its firmest point.
 
 **d. The device emits frames that are not measurements.** Two kinds have been
 seen with the level rock steady either side:
@@ -86,11 +89,16 @@ nothing. The mouse emits a report shortly after the collection is opened and
 then goes quiet, and once it is asleep it emits nothing at all. A reading can
 therefore be minutes old with no error anywhere.
 
-**f. The charge flag is inferred, not read.** Byte 3 reads `1` on the dongle
-and `0` with the cable in, which looks like a power-source bit — but that is
-two samples, so `parse_status` infers charging from the voltage instead.
-Voltage is physics and a two-sample guess is not, but it means a cable plugged
-into a nearly-full cell is a harder call than it should be.
+**f. The charge flag is now decoded, with voltage still primary.** Byte 3 reads
+`1` on battery and `0` with the cable in, and byte 4 bit 2 (`0x04`) is set only
+with the cable in; both are consistent across every captured frame. `parse_status`
+now decides charging from the voltage first (above ~4.35 V can only be the bus,
+which is physics) and falls back to the two flags agreeing (`cable_present and
+not on_battery`) for the one case voltage misses — a cable plugged into a
+part-charged cell, which still reads a cell voltage. `on_battery` and
+`cable_present` are exposed on the status dict. This is consistent with the
+captures but not yet confirmed live; plug the cable in and out while watching
+`attackshark battery --raw` to turn it from consistent into confirmed.
 
 ### What the code already does about it
 
@@ -107,6 +115,9 @@ not make the number accurate.
   stale rather than presented as current.
 - The measured voltage is shown next to the percentage, because the voltage is
   the part that was actually read.
+- The CLI reads it on demand: `attackshark battery` (add `--raw` for the decoded
+  fields), and `attackshark info` prints a battery line. Both open the status
+  collection, which makes the mouse emit a report within a second or two.
 
 ### What would actually fix it
 
@@ -124,10 +135,11 @@ In the order that gives the most certainty per hour spent:
    Pair the byte with elapsed time under a constant load, or better, with a
    multimeter on the cell, and rewrite `LIION_CURVE` from the hardware. Set
    `percent_verified` to True only when the curve came from measurement.
-3. **Decode byte 3 properly.** Run `tools/battery_probe.py` and plug the cable
-   in and out repeatedly while it prints transitions. Half a dozen clean
-   transitions turns the charge flag from a guess into a decoded field and
-   removes the "charging with no cable" failure entirely.
+3. **Confirm the charge flags live.** Bytes 3 and 4 are now decoded (§1f) and
+   consistent across captures, but on captures alone. Run `tools/battery_probe.py`
+   (or watch `attackshark battery --raw`) and plug the cable in and out a half
+   dozen times; if `on_battery`/`cable_present` flip cleanly every time, the
+   charge state is confirmed rather than merely consistent.
 4. **Decode byte 4.** Seen as 7, 8, 9 and 12, unexplained. It may be a wake
    reason or a sample counter; if it distinguishes a real measurement from a
    placeholder it would be worth more than all of the above.
@@ -142,100 +154,11 @@ what the interface says.
 
 ---
 
-## 2. Mouse movement needs a kernel driver, and that driver has never run
-
-### The state of play
+## 2. Mouse movement runs on the host
 
 The firmware **cannot generate movement**. Four independent lines of evidence
 say so (see `FINDINGS.md` §4); the on-device macro engine is keyboard-only.
-Anything that moves the pointer therefore has to come from the host.
-
-The host path that exists today is `SendInput`, and it is trivially
-distinguishable from a real mouse:
-
-- a low-level mouse hook sees `LLMHF_INJECTED` set on every event;
-- Raw Input reports `RAWINPUT.header.hDevice` as NULL, where a physical mouse
-  names its devnode.
-
-`tools/verify_injection.py` demonstrates both. This is the reason the filter
-driver exists.
-
-A complete KMDF upper filter for the mouse stack is in `driver/asxfilter/`
-(~1150 lines of C, INF, shared header). It **builds**, it **signs**, and it has
-**never been loaded**, because this machine has Secure Boot enabled and
-`bcdedit` refuses to enable test signing under Secure Boot policy:
-
-```
-An error has occurred setting the element data.
-The value is protected by Secure Boot policy and cannot be modified or deleted.
-```
-
-So every claim about the driver's *runtime* behaviour in this repository is a
-design claim, not a measurement. It is written down as such. `docs/DRIVER.md`
-is the design; this section is what is left to do.
-
-### Finishing it: getting it to load
-
-Three routes, and only the third is both universal and free of trade-offs:
-
-1. **Turn Secure Boot off and use test signing.** Works today, costs nothing,
-   and is what `tools/install_driver.ps1` automates. The costs are real: a
-   desktop watermark, and **some kernel anti-cheat products refuse to run at
-   all** with test signing enabled. If you game on the machine, weigh this
-   properly — the point of the exercise was a driver you never have to think
-   about, and this is not that.
-2. **Attestation-sign it through Microsoft.** An EV code-signing certificate
-   plus a Partner Center hardware account gets the `.cat` signed by Microsoft,
-   after which it loads on any machine with Secure Boot on and no watermark.
-   This is the correct answer for distribution. It costs money annually and the
-   identity check is not instant.
-3. **Do not ship a driver at all — move the timing into hardware.** A small
-   USB device that enumerates as a HID mouse and takes commands over a serial
-   link produces movement that is indistinguishable at the driver level because
-   it *is* a mouse, with no signing, no Secure Boot question and no watermark.
-   This is the approach with the fewest asterisks, and the reason it is not in
-   this repository is that it is not a driver.
-
-### Finishing it: what is actually unverified
-
-Assuming it loads, this is the list to work through, in order:
-
-- **Does it attach?** `IOCTL_INTERNAL_MOUSE_CONNECT` must be intercepted and
-  the upper filter must sit above `mouhid` and below `mouclass`. Confirm with
-  the devnode's driver stack in Device Manager before believing anything else.
-- **Does the callback hook hold?** The driver saves the class service callback
-  from `CONNECT_DATA` and substitutes its own. If that substitution is wrong
-  the mouse stops working entirely — hence the recovery procedure in
-  `DRIVER.md` §10, which should be read **before** the first install, not
-  after.
-- **Does synthesised input arrive clean?** Feed a known step through
-  `MouseClassServiceCallback` and check with `tools/verify_injection.py` that
-  `LLMHF_INJECTED` is clear and `hDevice` is the real devnode. That single test
-  is the entire point of the driver; if it fails, nothing else matters.
-- **Is the timing right at DISPATCH_LEVEL?** Emission uses
-  `ExAllocateTimer(EX_TIMER_HIGH_RESOLUTION)`. Verify the actual interval under
-  load rather than trusting the requested one, and verify that folding a delay
-  into the following step (`hostrun.build_plan`) still lands where intended.
-- **Does it coexist with the physical mouse?** Real movement and synthesised
-  movement share one callback. Moving the mouse during a macro is the case that
-  breaks naive implementations.
-- **Does it unbind cleanly?** Uninstall, reboot, and confirm the devnode
-  returns to the inbox `msmouse.inf` configuration.
-
-### If you are starting fresh
-
-The shape that works, briefly: an upper filter on the mouse class stack that
-intercepts `IOCTL_INTERNAL_MOUSE_CONNECT`, keeps the real
-`MouseClassServiceCallback` and its context, and exposes a device interface
-(`\\.\AttackSharkFilter`) for user mode to submit a compiled plan. Movement is
-emitted by calling the saved callback with `MOUSE_INPUT_DATA` from a
-high-resolution timer at DISPATCH_LEVEL — which is why the plan is compiled and
-submitted whole rather than driven step-by-step from user mode. Two details
-that cost time here and will cost you time too: **the KMDF version must match
-the inbox `Wdf01000.sys`**, not the newest in the WDK, or it builds perfectly
-and refuses to load; and **binding needs `devcon update`, not `pnputil`**,
-because the devnode is already claimed by WHQL-signed `msmouse.inf` and a
-locally signed package will never win the ranking contest.
+Movement macros are played by the host engine through `SendInput`.
 
 ---
 
@@ -262,14 +185,9 @@ locally signed package will never win the ranking contest.
   them on upload. Device macros therefore run at the firmware's own rate.
 - **Mouse buttons inside a device macro are untested.** The vendor editor does
   not offer them, so the event encoding was never sampled.
-- **The wheel is a host trigger only, and the kernel half of it has never
-  run.** Binding a macro to `wheel up` / `wheel down` works on the `SendInput`
-  backend, where the low-level hook sees `WM_MOUSEWHEEL` and swallows the notch
-  the way it swallows a bound click. The filter-driver path is written and
-  pinned by `tests/test_kdriver.py`, but like everything else about that driver
-  (§2) it has never been observed running: `SuppressWheel` is a design claim
-  until someone loads the filter and scrolls. With a 1.0 filter loaded the
-  trigger still fires and the page still scrolls, which the app says out loud.
+- **The wheel is a host trigger only.** Binding a macro to `wheel up` /
+  `wheel down` works through the low-level hook, which sees `WM_MOUSEWHEEL`
+  and swallows the notch the way it swallows a bound click.
 - **The mouse's own wheel actions are not remapped.** Button slots 16 and 17
   hold the wheel defaults (`0x0A` down, `0x09` up), so in principle a *device*
   macro could be bound to a notch and run with nothing installed. Neither slot

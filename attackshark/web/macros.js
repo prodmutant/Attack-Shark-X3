@@ -68,21 +68,9 @@
     const eng = snap.engine || {};
     segment($('engine'), [['off', false], ['on', true]], !!eng.active,
             v => post('/api/macro/engine', { on: v }), v => v === true);
-    // Which backend is live decides what the output actually is, so say so
-    // rather than leaving it to be discovered.
-    let hint;
-    if (!eng.active) {
-      hint = eng.error || 'host macros only fire while this is on';
-    } else if (eng.backend === 'kernel') {
-      const d = eng.driver || {};
-      hint = d.connected
-        ? 'asxfilter: movement comes from the mouse stack, buttons swallowed in the driver — Esc stops a running macro'
-        : 'asxfilter loaded but not attached to the mouse — ' + (eng.driver_note || 'is the X3 connected?');
-    } else {
-      hint = 'SendInput fallback: output is flagged injected. ' +
-             (eng.driver_note || 'install the filter driver for real reports') +
-             ' — Esc stops a running macro';
-    }
+    const hint = eng.active
+      ? 'Esc stops a running macro'
+      : (eng.error || 'host macros only fire while this is on');
     $('enginehint').textContent = hint;
 
     renderBinds(snap);

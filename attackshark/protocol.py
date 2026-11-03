@@ -38,6 +38,18 @@ STATUS_USAGE_PAGE = 0x000A
 STATUS_REPORT_ID = 0x03
 STATUS_KIND_BATTERY = 0x10
 
+# Status report layout: [0]=id [1]=kind [2]=voltage*16 [3]=power flag [4]=counter.
+# Byte 3 is the power source and is the reliable flag: it reads 1 on battery and
+# 0 with a cable supplying the bus, across every frame seen.
+#   battery      03 10 40 01 07   (byte3=1; byte4 = 7/8/9...)
+#   charging/bus 03 10 50 00 0c   (byte3=0, 5.00 V)
+#   placeholder  03 10 03 00 ff   (rejected: 0.19 V is impossible)
+# Byte 4 is NOT a cable flag - live reads show it cycling 7/8/9 while on battery
+# (an earlier guess that bit 2 meant "cable" was wrong; it only looked set in the
+# one cable sample because the counter happened to be 0x0c). It is treated as an
+# opaque counter/sequence and not decoded.
+STATUS_ONBATT_BIT = 0x01    # byte 3: set while running on the cell
+
 # ------------------------------------------------------------- report ids ----
 REPORT_SENSOR = 0x04    # DPI table, LOD, ripple, angle snap, motion sync
 REPORT_POWER = 0x05     # sleep / deep-sleep timers
@@ -406,10 +418,22 @@ BUS_MAX_V = 5.5
 #: stalled reading, and the UI says so rather than letting it look broken.
 VOLT_STEP = 1.0 / 16.0
 
+#: Cell voltage -> state of charge, anchored to the vendor app.
+#:
+#: The curve is now pinned to one measured cross-reference: with the mouse at
+#: 0x40 = 4.00 V, the vendor software reads 70 %, so the curve passes through
+#: (4.00, 70). That single anchor matters more than a textbook shape because it
+#: makes this app agree with the figure the user sees in the official tool.
+#: Earlier curves guessed 90 % and then 78 % at the same voltage; both were off.
+#: The rest of the curve is a LiPo-shaped interpolation around that anchor with
+#: the usual endpoints (3.27 V empty, 4.20 V full); the flat middle is real
+#: chemistry, not a stalled reading. Still only one anchor, so percent_verified
+#: stays False - a full tools/battery_log.py discharge logged against the vendor
+#: readout at several points would pin the whole curve, not just this one spot.
 LIION_CURVE = (
-    (3.30, 0), (3.50, 8), (3.60, 20), (3.70, 40), (3.75, 50), (3.80, 62),
-    (3.85, 72), (3.90, 80), (3.95, 86), (4.00, 90), (4.05, 94), (4.10, 96),
-    (4.15, 98), (4.20, 100),
+    (3.27, 0), (3.50, 3), (3.60, 7), (3.68, 12), (3.72, 18), (3.76, 26),
+    (3.80, 35), (3.84, 45), (3.88, 54), (3.92, 61), (3.96, 66), (4.00, 70),
+    (4.05, 78), (4.10, 85), (4.15, 93), (4.20, 100),
 )
 
 
@@ -425,6 +449,24 @@ def volts_to_percent(volts):
             frac = 0.0 if span == 0 else (volts - v0) / span
             return int(round(p0 + frac * (p1 - p0)))
     return 0
+
+
+def _charging(volts, on_battery, plausible):
+    """Decide if the cell is charging from voltage first, then the power flag.
+
+    Voltage is the primary signal because it is physics: above CELL_MAX_V the
+    reading can only be the ~5 V bus, so a cable is in and it is charging. Byte 3
+    (on_battery) then catches the one case voltage alone misses - a part-charged
+    cell on the cable still reads a cell voltage (~3.9-4.2 V), and only the flag
+    reveals the cable. On battery byte 3 is a rock-steady 1 across every frame,
+    so trusting a 0 as "cable in" does not false-positive in practice; the
+    implausible placeholder is excluded up front by `plausible`.
+    """
+    if not plausible:
+        return False
+    if volts > CELL_MAX_V:
+        return True
+    return not on_battery
 
 
 def parse_status(buf):
@@ -462,17 +504,22 @@ def parse_status(buf):
         return {"kind": buf[1], "raw": bytes(buf).hex(" ")}
     volts = round(buf[2] / 16.0, 2)
     plausible = CELL_MIN_V <= volts <= BUS_MAX_V
-    # A 1S Li-ion cell tops out around 4.25 V, so anything above this is not
-    # the cell being reported - it is the 5 V bus, i.e. the cable is in. Two
-    # samples so far: 4.00 V with flags=1 on the dongle, 5.00 V with flags=0
-    # while charging. The voltage is the sound part of that; whether flags is
-    # the charge bit is a guess on two data points, so it is not used here.
-    charging = CELL_MAX_V < volts <= BUS_MAX_V
+    flags = buf[3] if len(buf) > 3 else None
+    extra = buf[4] if len(buf) > 4 else None
+    on_battery = bool(flags is not None and flags & STATUS_ONBATT_BIT)
+    charging = _charging(volts, on_battery, plausible)
+    # "cable in" is just the complement of the power flag on a real frame; it is
+    # meaningless on the implausible placeholder, so only assert it when plausible
+    cable_present = bool(plausible and flags is not None and not on_battery)
     return {
         "kind": "battery",
         "level_raw": buf[2],
         "volts": volts,
         "charging": charging,
+        # decoded power-state flags (see STATUS_*_BIT); exposed so a future
+        # capture can confirm them and so the UI can explain its reading
+        "on_battery": on_battery,
+        "cable_present": cable_present,
         # False for the placeholder report; callers should keep waiting rather
         # than show it
         "plausible": plausible,
@@ -483,8 +530,8 @@ def parse_status(buf):
         # so the UI can say why the figure is not changing
         "percent_step": abs(volts_to_percent(min(volts + VOLT_STEP, 4.2))
                             - volts_to_percent(volts)) if not charging else None,
-        "flags": buf[3] if len(buf) > 3 else None,
-        "extra": buf[4] if len(buf) > 4 else None,
+        "flags": flags,
+        "extra": extra,
         "raw": bytes(buf).hex(" "),
     }
 

@@ -26,6 +26,10 @@
       if (s[k] != null) out.push(`${label} ${s[k] ? 'on' : 'off'}`);
     }
     if (p.bindings) out.push(`${Object.keys(p.bindings).length} own binding(s)`);
+    if (p.script != null) {
+      const sc = ((window.S && window.S.scripts && window.S.scripts.list) || []).find(x => x.id === p.script);
+      out.push(p.script ? `script ${sc ? sc.name : '(deleted)'}` : 'no script');
+    }
     return out.join(', ') || 'nothing yet';
   }
 
@@ -72,6 +76,7 @@
   function openEditor(p) {
     const snap = window.S;
     editing = JSON.parse(JSON.stringify(p || { name: '', exes: [], set: {}, bindings: null }));
+    window.profileEditing = editing;          // scripts.js fills its field from it
     $('pfname').value = editing.name;
     renderExes();
     loadRunning();
@@ -213,6 +218,8 @@
     } else {
       editing.bindings = null;
     }
+    const sv = $('pfscript').value;
+    editing.script = sv === '__base' ? null : sv;
     try {
       render(await api('/api/profile/save', { profile: editing }));
       $('profedit').close();

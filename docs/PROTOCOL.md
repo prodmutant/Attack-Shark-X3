@@ -383,10 +383,8 @@ keystrokes attributed to `HID\VID_1D57&PID_FA60&MI_00` — the mouse's own
 keyboard collection — with `LLKHF_INJECTED` clear on every one. The same block
 at slot 0 produced nothing. `attackshark/macro.py` defaults to `DEV_SLOT = 2`.
 
-This matters beyond correctness: a macro played by the firmware is genuine
-hardware input. It carries no injection flag, needs no driver, no signed
-kernel code and no reboot, and is unaffected by Secure Boot — because the mouse
-really did send those reports.
+A macro played by the firmware is hardware input: the mouse itself sends
+those reports, and nothing has to be running on the PC.
 
 Each event is **two bytes**, `[flags, hid_usage]`:
 
@@ -433,7 +431,7 @@ whether real mouse movement can come from the hardware at all.
    calibration strings, and no report ID beyond the six documented here.
 
 So movement from a device macro is not available on this mouse. It is a host
-concern, which is why `docs/DRIVER.md` exists.
+concern, handled by the host macro engine.
 
 **No per-event delay.** The 20 zero bytes at offset 5 are the only unexplained
 space in the block and the only plausible home for timing, but nothing observed

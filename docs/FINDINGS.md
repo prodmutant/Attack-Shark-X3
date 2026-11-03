@@ -78,9 +78,7 @@ complement pairs instead.
 
 The firmware macro engine works, and this project drives it. Verified on
 hardware: 52 keystrokes attributed to `HID\VID_1D57&PID_FA60&MI_00` — the
-mouse's **own keyboard collection** — with `LLKHF_INJECTED` clear on every one.
-No driver, no kernel code, no reboot, and Secure Boot is irrelevant, because
-the mouse really did send them.
+mouse's **own keyboard collection** — because the mouse really did send them.
 
 Getting there cost a day, for one byte:
 
@@ -191,32 +189,10 @@ leaving an old number looking like a stuck one.
 The status collection's input report is 5 bytes and all five are read — there
 is no finer figure hiding in it, and no other collection carries one.
 
-## 6. Movement, and why there is a kernel driver
+## 6. Movement
 
-`SendInput` is detectable two ways, and no amount of realism in the trajectory
-changes either: a low-level hook sees `LLMHF_INJECTED`, and Raw Input reports a
-**null device handle** instead of a device. The question being asked is not
-"does this look like a hand" but "did this come from a device".
-
-The mouse cannot answer it for movement (§4). So `driver/asxfilter/` is a KMDF
-filter on the X3's own devnode, between `mouhid` and `mouclass`. It intercepts
-`IOCTL_INTERNAL_MOUSE_CONNECT` to capture `MouseClassServiceCallback`, then
-emits movement by *calling that function* — same call, arguments and IRQL that
-`mouhid` uses for a physical report.
-
-It builds, links against the inbox KMDF 1.31, catalogues and test-signs, and
-its user/kernel ABI is covered by `tests/test_kdriver.py`. **It has never been
-observed running**, because Secure Boot is enabled on the development machine
-and `bcdedit` refuses to set `testsigning` while it is:
-
-```
-The value is protected by Secure Boot policy and cannot be modified or deleted.
-```
-
-`docs/DRIVER.md` §9 is explicit about what it does and does not defeat. The
-short version: it is off by default and most people should leave it that way,
-because test signing is itself trivially detectable and a custom filter on the
-mouse stack is a louder signal than the flag it removes.
+The firmware cannot store movement (§4), so movement macros run on the host
+and go out through `SendInput`.
 
 ## 7. Still open — the useful work
 
@@ -300,10 +276,6 @@ Writes go to the mouse's configuration flash. Everything sent is byte-identical
 in shape to the vendor tool's traffic, and `captures/` is a known-good
 reference that `tools/restore_original.py` can re-send. The vendor tool remains
 installed and will happily overwrite anything set here.
-
-The kernel filter is the part that can actually hurt, and `docs/DRIVER.md` §10
-has the recovery path: the service is demand-start and not boot-critical, so
-booting with the dongle unplugged loads no filter at all.
 
 ## 10. Legal
 

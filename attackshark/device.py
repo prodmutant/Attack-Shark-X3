@@ -41,6 +41,9 @@ FACTORY = {
     "macros": [],            # our own format, see attackshark/macro.py
     "macro_bindings": {},    # button number -> {"id":..., "passthrough":bool}
     "engine_on": False,
+    "scripts": [],           # Lua scripts, see attackshark/script.py
+    "script_id": None,       # the base configuration's script
+    "scripts_on": False,
 }
 
 

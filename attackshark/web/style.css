@@ -37,47 +37,83 @@ body::after{
   content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
   background:linear-gradient(90deg,var(--bg) 0%,rgba(5,5,6,.82) 46%,rgba(5,5,6,.55) 100%);
 }
-.top,.grid,dialog,.toast{position:relative;z-index:1}
+.app,dialog,.toast{position:relative;z-index:1}
 button,input,select{font:inherit;color:inherit}
 
-/* ---------------------------------------------------------------- header */
-.top{
-  display:flex;align-items:center;justify-content:space-between;
-  gap:28px;padding:10px 28px;border-bottom:1px solid var(--line);
-  background:linear-gradient(180deg,var(--head-a) 0%,var(--head-b) 100%);
-  position:sticky;top:0;z-index:5;
-}
-.brand{display:flex;align-items:center;gap:14px;min-width:0}
-.logo{
-  /* The asset carries its own margin and ring - tools/make_logo.py --fit
-     scales the whole mark inside the disc rather than cropping it to fill, so
-     nothing needs shrinking here. No CSS border either: a square frame around
-     a disc leaves four visible corners. */
-  width:46px;height:46px;object-fit:contain;object-position:center;
-  display:block;background:transparent;
-}
-.brand{overflow:hidden}
-.logo.round{border-radius:50%}
-.wordmark{display:flex;flex-direction:column;line-height:1.15;min-width:0}
-.wordmark b{font-size:15px;letter-spacing:.18em;font-weight:700;color:var(--fg)}
-.wordmark span{font-size:10px;letter-spacing:.32em;color:var(--dim)}
+/* ------------------------------------------------- app shell: rail + context */
+.app{display:flex;align-items:flex-start;min-height:100vh}
 
-/* Page navigation. Text, not pills: the current page is marked by the rule
-   underneath it, which is the least furniture that still reads as "you are
-   here". */
-.nav{display:flex;gap:4px;margin:0 auto 0 12px;align-self:stretch}
-.navitem{
-  background:none;border:0;border-bottom:2px solid transparent;
-  padding:0 14px;cursor:pointer;color:var(--dim);
-  font-size:13px;letter-spacing:.02em;margin-bottom:-11px;
+/* The icon rail. Frosted and full height, so the backdrop art reads through it
+   and it stays put while the page scrolls. */
+.rail{
+  position:sticky;top:0;align-self:flex-start;height:100vh;
+  flex:0 0 58px;width:58px;z-index:6;
+  display:flex;flex-direction:column;align-items:center;gap:2px;padding:12px 0;
+  border-right:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(var(--scrim),.9),rgba(var(--scrim),.74));
+  backdrop-filter:blur(12px) saturate(1.1);-webkit-backdrop-filter:blur(12px) saturate(1.1);
 }
-.navitem:hover{color:var(--fg)}
-.navitem.on{color:var(--fg);border-bottom-color:var(--accent)}
+.railbrand{width:42px;height:42px;display:grid;place-items:center;margin-bottom:12px}
+.railbrand .logo{width:40px;height:40px;object-fit:contain;display:block}
+.logo.round{border-radius:50%}
+.railnav{display:flex;flex-direction:column;align-items:center;gap:2px;width:100%}
+
+/* a rail item is an icon in a square hit area; the active page gets an accent
+   bar at the left edge and a lit icon - no pill, no glow */
+.navitem{
+  position:relative;width:46px;height:44px;display:grid;place-items:center;
+  background:none;border:0;cursor:pointer;color:var(--dim);
+  transition:color .12s,background .12s;
+}
+.navitem svg{
+  width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+.navitem:hover{color:var(--fg);background:var(--surface)}
+.navitem.on{color:var(--fg)}
+.navitem.on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:2px;background:var(--accent)}
+.navitem:focus-visible{outline:1px solid var(--accent);outline-offset:-2px}
+
+.railgh{
+  position:relative;margin-top:auto;width:46px;height:44px;display:grid;place-items:center;
+  color:var(--dim);transition:color .12s;
+}
+.railgh:hover{color:var(--fg)}
+.railgh svg{width:20px;height:20px;fill:currentColor}
+.railgh:focus-visible{outline:1px solid var(--accent);outline-offset:-2px}
+
+/* hover labels so the rail can stay narrow without being a guessing game */
+.navitem::after,.railgh::after{
+  content:attr(data-label);position:absolute;left:calc(100% + 9px);top:50%;
+  transform:translateY(-50%) translateX(-4px);
+  background:var(--surface-hi);color:var(--fg);border:1px solid var(--line2);
+  padding:4px 9px;font-size:12px;letter-spacing:.02em;white-space:nowrap;
+  opacity:0;pointer-events:none;transition:opacity .12s,transform .12s;z-index:30;
+}
+.navitem:hover::after,.railgh:hover::after{opacity:1;transform:translateY(-50%) translateX(0)}
+
+.main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+
+/* context bar: the current page name and the live hardware status, frosted */
+.ctx{
+  position:sticky;top:0;z-index:5;display:flex;align-items:center;
+  justify-content:space-between;gap:20px;height:56px;padding:0 30px;
+  border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,rgba(var(--scrim),.86),rgba(var(--scrim),.64));
+  backdrop-filter:blur(12px) saturate(1.1);-webkit-backdrop-filter:blur(12px) saturate(1.1);
+}
+.ctxtitle{font-size:13px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--fg)}
+.ctxtitle::after{content:"Dashboard"}
+body[data-page="macros"] .ctxtitle::after{content:"Macros"}
+body[data-page="profiles"] .ctxtitle::after{content:"Profiles"}
+body[data-page="scripts"] .ctxtitle::after{content:"Scripts"}
+body[data-page="tools"] .ctxtitle::after{content:"Tools"}
+body[data-page="themes"] .ctxtitle::after{content:"Themes"}
 
 .page{display:none}
 .page.on{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:40px 48px;align-content:start;max-width:1120px;
+  gap:34px 46px;align-content:start;max-width:1120px;
 }
 @media (max-width:1100px){ .page.on{grid-template-columns:minmax(0,1fr)} }
 
@@ -109,14 +145,22 @@ button,input,select{font:inherit;color:inherit}
 /* ------------------------------------------------------------------ grid */
 .grid{
   display:grid;grid-template-columns:270px minmax(0,1fr);
-  align-items:start;gap:0;max-width:1400px;margin:0 auto;
+  align-items:start;gap:0;max-width:1320px;margin:0 auto;width:100%;flex:1;
 }
-/* the mouse stays in view while the settings scroll past it */
-.side{padding:32px 24px;position:sticky;top:67px}
-.panes{padding:32px 40px 64px;border-left:1px solid var(--line);min-width:0}
-body[data-page="tools"] .grid,body[data-page="profiles"] .grid{grid-template-columns:minmax(0,1fr)}
-body[data-page="tools"] .side,body[data-page="profiles"] .side{display:none}
-body[data-page="tools"] .panes,body[data-page="profiles"] .panes{border-left:0}
+/* the mouse stays in view while the settings scroll past it, pinned just below
+   the context bar */
+.side{padding:34px 24px;position:sticky;top:56px}
+/* the settings sit on a frosted plane: it anchors the controls, lifts them off
+   the backdrop photo so text never fights the artwork, and themes through the
+   scrim token (near-opaque on the light themes, a cool glass on the dark ones) */
+.panes{
+  padding:34px 44px 72px;border-left:1px solid var(--line);min-width:0;
+  background:linear-gradient(180deg,rgba(var(--scrim),.60),rgba(var(--scrim),.46));
+  backdrop-filter:blur(9px) saturate(1.05);-webkit-backdrop-filter:blur(9px) saturate(1.05);
+}
+body[data-page="tools"] .grid,body[data-page="profiles"] .grid,body[data-page="scripts"] .grid{grid-template-columns:minmax(0,1fr)}
+body[data-page="tools"] .side,body[data-page="profiles"] .side,body[data-page="scripts"] .side{display:none}
+body[data-page="tools"] .panes,body[data-page="profiles"] .panes,body[data-page="scripts"] .panes{border-left:0}
 /* a block is a heading and its controls; keep it whole in one column */
 .blk{break-inside:avoid;min-width:0}
 .blk.span{grid-column:1/-1}
@@ -129,9 +173,14 @@ body[data-page="tools"] .panes,body[data-page="profiles"] .panes{border-left:0}
   .side{position:static}
   .panes{border-left:0;border-top:1px solid var(--line)}
 }
+/* section headers: a quiet uppercase label over a hairline rule. The rule is
+   what gives each block an edge without wrapping it in a card - structure, not
+   furniture. */
 h2{
-  margin:28px 0 10px;font-size:15px;letter-spacing:0;
-  color:var(--fg);font-weight:600;
+  margin:32px 0 16px;font-size:12px;font-weight:700;
+  text-transform:uppercase;letter-spacing:.14em;color:var(--fg);
+  padding-bottom:9px;border-bottom:1px solid var(--line2);
+  display:flex;align-items:center;gap:9px;
 }
 .col>h2:first-child{margin-top:0}
 .row.wrap{flex-wrap:wrap}
@@ -582,4 +631,57 @@ table.pftable{width:100%;border-collapse:collapse;margin-top:12px}
 .pfsys td:last-child{width:120px}
 .pfsys .btn{white-space:nowrap}
 #pfwheeln{width:100px}
-.panes{min-height:calc(100vh - 67px)}
+.panes{min-height:calc(100vh - 56px)}
+
+/* ---- Lua scripts page. Every class is sc-prefixed: generic names collide. */
+#sceditor[hidden],#sctable[hidden]{display:none}
+.schead{display:flex;align-items:baseline;gap:12px;margin-top:28px}
+.schead h2{margin:0}
+#sceditor>.schead:first-child{margin-top:0}
+.sctop{margin-top:10px}
+.sctop input[type=text]{width:240px;margin-left:8px}
+.scconsume{display:flex;gap:14px}
+.scpanic{margin-left:auto}
+/* the editor: a highlighted <pre> under a transparent textarea, same metrics
+   in both, so the caret and selection are the textarea's own */
+.sced{
+  --sc-font:12.5px/1.6 var(--mono);
+  display:grid;grid-template-columns:auto minmax(0,1fr);margin-top:12px;
+  border:1px solid var(--line2);background:var(--input-bg);height:440px;
+}
+.sced:focus-within{box-shadow:inset 0 0 0 1px var(--edge)}
+.scgut{
+  margin:0;padding:10px 10px 10px 12px;font:var(--sc-font);color:var(--dim);
+  text-align:right;user-select:none;overflow:hidden;border-right:1px solid var(--line);
+  min-width:3ch;
+}
+.scgut b{color:var(--accent-hi);font-weight:600}
+.scwrap{position:relative;overflow:hidden}
+.schl,.scta{
+  position:absolute;inset:0;margin:0;padding:10px 12px;font:var(--sc-font);
+  white-space:pre;tab-size:4;-moz-tab-size:4;letter-spacing:0;border:0;
+}
+.schl{color:var(--fg);pointer-events:none;overflow:hidden}
+.scta{
+  width:100%;height:100%;resize:none;background:transparent;color:transparent;
+  caret-color:var(--fg);overflow:auto;outline:0;
+}
+.scta::selection{background:var(--seg-on);color:transparent}
+.schl .k{color:var(--accent-hi)}
+.schl .s{color:var(--ok)}
+.schl .c{color:var(--dim);font-style:italic}
+.schl .n{color:var(--fg);opacity:.75}
+.schl .f{font-weight:600}
+.schl .e{text-decoration:underline wavy var(--accent-hi)}
+.sclog{
+  margin:10px 0 0;padding:10px 12px;height:180px;overflow:auto;
+  background:var(--input-bg);border:1px solid var(--line2);
+  font:12px/1.55 var(--mono);color:var(--fg);white-space:pre-wrap;word-break:break-word;
+}
+.sclog .t{color:var(--dim)}
+.sclog .error{color:var(--accent-hi)}
+.sclog .warn,.sclog .info{color:var(--dim)}
+.scapi summary{cursor:pointer;font-size:15px;font-weight:600;color:var(--fg)}
+.scapi td:first-child{font-family:var(--mono);font-size:12px;white-space:nowrap;padding-right:18px}
+.scapi td:last-child{color:var(--dim);font-size:12.5px}
+@media (max-width:900px){ .scapi td:first-child{white-space:normal} .scpanic{margin-left:0} }
